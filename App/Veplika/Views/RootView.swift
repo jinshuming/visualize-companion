@@ -45,7 +45,7 @@ struct RootView: View {
                 }
             } }
 
-            if !onboarding.completed { OnboardingFlow().transition(.opacity) }
+            if !onboarding.completed { OnboardingRouter().transition(.opacity) }
 
             if !thumbMode && onboarding.completed { VStack { Wordmark().padding(.top, 14); Spacer() }.allowsHitTesting(false) }
         }

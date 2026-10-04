@@ -76,6 +76,23 @@ in a room → voice call with face close-up.**
   real task state, failure/retry UX, and a consent line about the photo leaving the device.
 - Character library is thin on male options (1). Real generation removes this limit.
 
+- **Onboarding v2 (short flow) — Mock, Unverified on device (2026-10-04).** Default flow; the original (v1) stays and runs with
+  `-onboardingV1` or `UserDefaults onboardingVersion = v1`. Owner decisions: **photo is required**; **voice is predicted from the
+  answers, no audition**; **no analytics**; **keep v1**. Flow (~90 s, five questions): live character greets + 18+/AI notice →
+  name + own gender → what you want from them (pick ≤ 2: talk, fun, cheer, ideas, create) → **swipe six character cards**
+  (look is predicted from likes/passes: gender, visual style, traits) → vibe (warm: soft/bold, energy: calm/lively) → **photo
+  (required, stays on device)** → generate → reveal with the answers reflected back as chips, a rename field, "Another look" and
+  "You can change any of this later". Every question feeds a decision: swipes → look, purposes + vibe → personality, vibe +
+  purposes + companion gender → voice (`Models/VoiceProfile.swift`), name/gender/purposes/vibe saved as `pref.*` for the chat
+  brain (R10). Privacy tiers: only low-sensitivity questions up front; age bracket, routine, emotional boundaries and relationship
+  type are meant to be asked later inside the chat, one at a time and skippable (**Planned**).
+  - **Voice is a placeholder:** it picks the best installed system voice for the companion's gender and tunes speed/pitch from the
+    vibe; it is recomputed from the *current* companion at speak time. Real emotional TTS is R6. Only applies after v2 onboarding.
+  - **Look is still a library pick** (9 characters), not generated from the photo (R1 real generation is Planned).
+  - **Not built yet:** greeting by name in chat, in-chat progressive questions, permission pre-prompts, account/paywall placement,
+    resume-after-quit, a Settings switch between v1/v2 (launch argument only).
+  - Debug: `-onboardingAt about|purpose|taste|vibe|photo|reveal` jumps to a step with the earlier answers filled.
+
 ### R1a — Music taste and visual-style preference in onboarding **[Owner]** (2026-10-02)
 > When a new user enters the app, let them choose the music genres they like, and make the whole selection process
 > lighter and more fun. At the end, add a choice for the partner's visual style: realistic, CG stylized, cartoon.
@@ -397,6 +414,7 @@ app used to cut every gesture at 2.4 s, so the nod never reached its peak. Gestu
 | 2026-10-01 | No saturated colour anywhere; pastel/translucent only; enforced by `DS.audit()`. | Owner |
 | 2026-10-01 | Onboarding built as a mock (questions + photo + generated reveal); real generation later. | Owner |
 | 2026-10-04 | Generate 12 conversation clips for video calls via PINOC (61 credits) and drive them from a call-phase state machine (base loop + upper-body overlays). | Owner approved |
+| 2026-10-04 | Onboarding v2: photo required, voice predicted (no audition), no analytics, v1 kept behind a launch argument. | Owner |
 | 2026-10-04 | Idle blinking switched off; the recolour approach looked odd to the owner. | Owner |
 | 2026-10-03 | Blink by recolouring eye splats (lid sweep + lash line) rather than by moving eyelid bones. | Experiment results |
 | 2026-10-03 | Gesture playback length follows each clip's real duration (nod no longer cut at 2.4 s). | Debugging |

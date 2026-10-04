@@ -23,6 +23,7 @@ enum DebugHarness {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-thumbCapture") { await captureThumbnail(avatar) }
         else if args.contains("-onboardingAuto") { await autoOnboard(avatar, store, onboarding) }
+        else if let at = UserDefaults.standard.string(forKey: "onboardingAt") { await jumpOnboardingV2(at, avatar, store, onboarding) }
         else if args.contains("-perfProbe") { await perfProbe(avatar) }
         else if let js = UserDefaults.standard.string(forKey: "debugJS") { await evalAfterLoad(avatar, js) }
     }
@@ -48,13 +49,35 @@ enum DebugHarness {
         try? "done".write(to: state, atomically: true, encoding: .utf8)
     }
 
+    /// `-onboardingAt about|purpose|taste|vibe|photo|reveal`: fill the earlier v2 answers and stop on that step.
+    private static func jumpOnboardingV2(_ at: String, _ avatar: AvatarController, _ store: ChatStore, _ ob: OnboardingStore) async {
+        await waitLoaded(avatar, orReady: true)
+        ob.userName = "Mia"; ob.userGender = "female"; ob.purposes = ["talk", "create"]
+        ob.liked = ["gwen"]; ob.passed = ["explorer"]; ob.temperament = "soft"; ob.energy = "calm"
+        ob.photo = Companion.all.first?.thumbnail
+        if at == "reveal" { await ob.generateV2(chat: store); return }
+        let order: [(String, OnboardingV2Step)] = [("about", .about), ("purpose", .purpose), ("taste", .taste), ("vibe", .vibe), ("photo", .photo)]
+        ob.v2Step = order.first { $0.0 == at }?.1 ?? .about
+        if ob.v2Step == .taste { ob.liked = []; ob.passed = [] }
+        if ob.v2Step == .about { ob.userName = ""; ob.userGender = nil }
+        if ob.v2Step == .purpose { ob.purposes = [] }
+        if ob.v2Step == .vibe { ob.temperament = nil; ob.energy = nil }
+        if ob.v2Step == .photo { ob.photo = nil }
+    }
+
     private static func autoOnboard(_ avatar: AvatarController, _ store: ChatStore, _ onboarding: OnboardingStore) async {
         await waitLoaded(avatar, orReady: true)
         onboarding.answers = ["you": "female", "partner": "female", "personality": "gentle", "style": "sweet",
                               "together": "talk", "visual": "cartoon"]
         onboarding.music = ["lofi", "pop"]
         onboarding.photo = Companion.all.first?.thumbnail
-        await onboarding.generate(chat: store)
+        if OnboardingVersion.current == .v2 {
+            onboarding.userName = "Mia"; onboarding.userGender = "female"; onboarding.purposes = ["talk"]
+            onboarding.liked = ["mint"]; onboarding.temperament = "soft"; onboarding.energy = "calm"
+            await onboarding.generateV2(chat: store)
+        } else {
+            await onboarding.generate(chat: store)
+        }
         try? await Task.sleep(for: .seconds(2))
         debugLog("auto: before finish store=\(store.companion.id) result=\(onboarding.result?.id ?? "nil")")
         onboarding.finish(chat: store)

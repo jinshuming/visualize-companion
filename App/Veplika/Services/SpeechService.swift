@@ -37,9 +37,10 @@ final class SpeechService: NSObject {
         }
         try? session.setActive(true)
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: language)
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
-        utterance.pitchMultiplier = 1.1
+        let profile = VoiceProfile.current()
+        utterance.voice = profile?.voice(for: language) ?? AVSpeechSynthesisVoice(language: language)
+        utterance.rate = profile?.rate ?? AVSpeechUtteranceDefaultSpeechRate
+        utterance.pitchMultiplier = profile?.pitch ?? 1.1
         synthesizer.speak(utterance)
     }
 
