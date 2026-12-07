@@ -23,6 +23,23 @@ enum OnboardingStep: Int, CaseIterable {
     static let progressSteps = 8
 }
 
+/// The short flow (v2): about you → what you want → look (swipe) → vibe → photo → generate → meet. Five questions.
+enum OnboardingV2Step: Int, CaseIterable {
+    case welcome, about, purpose, taste, vibe, photo, generating, reveal
+    /// Steps that show a progress bar (about … photo).
+    var isQuestion: Bool { (1...5).contains(rawValue) }
+    static let progressSteps = 5
+}
+
+enum OnboardingVersion: String {
+    case v1, v2
+    /// Which onboarding runs. Default v2; launch with `-onboardingV1` (or set `onboardingVersion` = v1) for the old flow.
+    static var current: OnboardingVersion {
+        if ProcessInfo.processInfo.arguments.contains("-onboardingV1") { return .v1 }
+        return OnboardingVersion(rawValue: UserDefaults.standard.string(forKey: "onboardingVersion") ?? "") ?? .v2
+    }
+}
+
 /// A music genre tile on the playlist step. `tint` is a `DS.Pastel` primitive, so it is already audited.
 struct MusicGenre: Identifiable {
     let id: String
@@ -51,6 +68,17 @@ final class OnboardingStore {
     private(set) var candidates: [Companion] = []
     private(set) var pick = 0
     var draftName = ""
+
+    // v2 state
+    var v2Step: OnboardingV2Step = .welcome
+    var userName = ""
+    var userGender: String?          // female | male | nonbinary | undisclosed
+    var purposes: [String] = []      // up to two, oldest dropped first
+    var liked: [String] = []         // companion ids swiped right
+    var passed: [String] = []        // companion ids swiped left
+    var temperament: String?         // soft | bold
+    var energy: String?              // calm | lively
+    private(set) var deck: [Companion] = []
 
     var result: Companion? { candidates.indices.contains(pick) ? candidates[pick] : nil }
 
@@ -212,6 +240,7 @@ final class OnboardingStore {
     /// The visual-style preference ranks first, then personality/look/activity/music overlap.
     /// The library has no "stylized CG" character yet, so that choice falls through to trait ranking.
     func rankCandidates() -> [Companion] {
+        if OnboardingVersion.current == .v2 { return rankV2() }
         let wanted = answers["partner"] ?? "any"
         let visual = answers["visual"]
         let wants: Set<String> = Set(["personality", "style", "together"].compactMap { answers[$0] }).union(music)
@@ -227,6 +256,17 @@ final class OnboardingStore {
 
     func generate(chat: ChatStore) async {
         step = .generating
+        await runGeneration(chat: chat)
+        step = .reveal
+    }
+
+    func generateV2(chat: ChatStore) async {
+        v2Step = .generating
+        await runGeneration(chat: chat)
+        v2Step = .reveal
+    }
+
+    private func runGeneration(chat: ChatStore) async {
         progress = 0
         candidates = rankCandidates()
         pick = 0
@@ -247,7 +287,6 @@ final class OnboardingStore {
             }
         }
         draftName = result?.baseName ?? ""
-        step = .reveal
     }
 
     /// "Try another look": next-best match.
@@ -266,12 +305,106 @@ final class OnboardingStore {
         // Kept for the future chat brain and real generation (R1, R10).
         UserDefaults.standard.set(music.sorted(), forKey: "pref.musicGenres")
         UserDefaults.standard.set(answers["visual"], forKey: "pref.visualStyle")
+        if OnboardingVersion.current == .v2 {
+            let d = UserDefaults.standard
+            d.set(userName.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "pref.userName")
+            d.set(userGender, forKey: "pref.userGender")
+            d.set(purposes, forKey: "pref.purposes")
+            d.set(temperament, forKey: "pref.temperament")
+            d.set(energy, forKey: "pref.energy")
+        }
         completed = true
     }
 
     func restart() {
         step = .welcome; answers = [:]; music = []; lastMusic = nil; photo = nil; progress = 0; candidates = []; pick = 0
+        v2Step = .welcome; userName = ""; userGender = nil; purposes = []; liked = []; passed = []; temperament = nil; energy = nil; deck = []
         completed = false
+    }
+
+    // MARK: v2
+
+    static let purposeOptions: [OnboardingOption] = [
+        .init(id: "talk", symbol: "moon.stars.fill", title: Bilingual("Someone to talk to", "有个人聊聊"),
+              subtitle: Bilingual("Late-night talks, venting, being heard", "深夜聊天、倾诉、被听见")),
+        .init(id: "fun", symbol: "face.smiling.fill", title: Bilingual("Fun & banter", "轻松好玩"),
+              subtitle: Bilingual("Jokes, teasing, good energy", "玩笑、斗嘴、好心情")),
+        .init(id: "cheer", symbol: "flame.fill", title: Bilingual("A cheerleader", "为我加油"),
+              subtitle: Bilingual("Motivation, confidence, routines", "鼓励、自信、养成习惯")),
+        .init(id: "ideas", symbol: "lightbulb.fill", title: Bilingual("Ideas & learning", "想法与学习"),
+              subtitle: Bilingual("Curious chats, big questions", "好奇的闲聊、大问题")),
+        .init(id: "create", symbol: "music.note", title: Bilingual("Music & creativity", "音乐与创作"),
+              subtitle: Bilingual("Playlists, stories, making things", "歌单、故事、一起创作")),
+    ]
+
+    var canContinueV2: Bool {
+        switch v2Step {
+        case .welcome: true
+        case .about: !userName.trimmingCharacters(in: .whitespaces).isEmpty && userGender != nil
+        case .purpose: !purposes.isEmpty
+        case .vibe: temperament != nil && energy != nil
+        case .photo: photo != nil
+        case .taste, .generating, .reveal: false
+        }
+    }
+
+    func nextV2() {
+        guard let n = OnboardingV2Step(rawValue: v2Step.rawValue + 1) else { return }
+        if n == .taste, deck.isEmpty { makeDeck() }
+        v2Step = n
+    }
+
+    func backV2() {
+        guard v2Step.rawValue > 0, v2Step != .generating, v2Step != .reveal,
+              let p = OnboardingV2Step(rawValue: v2Step.rawValue - 1) else { return }
+        if v2Step == .vibe { liked = []; passed = [] }   // going back into the swipe deck starts it over
+        v2Step = p == .taste ? .purpose : p
+    }
+
+    func togglePurpose(_ id: String) {
+        if let i = purposes.firstIndex(of: id) { purposes.remove(at: i); return }
+        purposes.append(id)
+        if purposes.count > 2 { purposes.removeFirst() }
+    }
+
+    /// Six cards that cover both genders and every look in the library, in a fresh order each run.
+    func makeDeck() {
+        let must = ["explorer", "neko", "blonde", "gwen", "punk", "cowgirl", "mint", "selfie", "drummer"]
+        deck = must.compactMap { id in Companion.all.first { $0.id == id } }.shuffled().prefix(6).map { $0 }
+    }
+
+    func swipe(_ c: Companion, like: Bool) {
+        if like { liked.append(c.id) } else { passed.append(c.id) }
+    }
+
+    var deckRemaining: [Companion] { deck.filter { !liked.contains($0.id) && !passed.contains($0.id) } }
+
+    /// Look is predicted from the swipes (gender, visual style, traits of what was liked vs passed), then nudged by
+    /// what they want from the companion and the vibe. With real generation this becomes the style input.
+    func rankV2() -> [Companion] {
+        func similarity(_ a: Companion, _ b: Companion) -> Double {
+            (a.gender == b.gender ? 1.5 : 0) + (a.visualStyle == b.visualStyle ? 1 : 0) + 0.3 * Double(a.traits.intersection(b.traits).count)
+        }
+        let likedC = liked.compactMap { id in Companion.all.first { $0.id == id } }
+        let passedC = passed.compactMap { id in Companion.all.first { $0.id == id } }
+        var wants = Set<String>()
+        let purposeTraits: [String: [String]] = ["talk": ["talk", "gentle", "sweet"], "fun": ["playful"], "cheer": ["confident", "sporty"],
+                                                 "ideas": ["intellectual", "learning", "adventure"], "create": ["music", "indie", "cool"]]
+        purposes.forEach { wants.formUnion(purposeTraits[$0] ?? []) }
+        wants.formUnion(temperament == "soft" ? ["gentle", "sweet", "elegant"] : temperament == "bold" ? ["cool", "confident"] : [])
+        wants.formUnion(energy == "calm" ? ["gentle", "talk"] : energy == "lively" ? ["playful", "sporty"] : [])
+        func score(_ c: Companion) -> Double {
+            var s = likedC.reduce(0) { $0 + similarity(c, $1) } - 0.5 * passedC.reduce(0) { $0 + similarity(c, $1) }
+            if liked.contains(c.id) { s += 3 }
+            if passed.contains(c.id) { s -= 2 }
+            return s + Double(c.traits.intersection(wants).count)
+        }
+        return Companion.all.sorted { score($0) != score($1) ? score($0) > score($1) : $0.id < $1.id }
+    }
+
+    /// The reply voice, predicted from the chosen companion and the answers (no audition). See `VoiceProfile`.
+    var predictedVoice: VoiceProfile? {
+        result.map { VoiceProfile.predict(companionGender: $0.gender, temperament: temperament, energy: energy, purposes: purposes) }
     }
 
     /// The photo never leaves the device in this build; keep a copy for the (future) generation call.

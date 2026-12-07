@@ -93,7 +93,7 @@ private struct StepScaffold<Content: View>: View {
     }
 }
 
-private struct ProgressDots: View {
+struct ProgressDots: View {
     let current: Int
     let total: Int
     var body: some View {
@@ -175,7 +175,7 @@ private struct QuestionStep: View {
     }
 }
 
-private struct OptionCard: View {
+struct OptionCard: View {
     let option: OnboardingOption
     let selected: Bool
     let action: () -> Void
@@ -537,7 +537,7 @@ private struct VisualStyleCard: View {
     }
 }
 
-private struct GeneratingStep: View {
+struct GeneratingStep: View {
     @Environment(OnboardingStore.self) private var ob
     @State private var sweep = false
 
